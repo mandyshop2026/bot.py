@@ -7,7 +7,7 @@ from threading import Thread
 
 # ================== НАСТРОЙКИ ==================
 TOKEN = "9088363461:AAE_Z82VTGeWAmMAGJEQQH0z3MbT0B97zfY"
-ADMIN_IDS = [123456789]  #8855123578 (цифры без кавычек)
+ADMIN_IDS = [8855123578]  #8855123578 (цифры без кавычек)
 ADMIN_CONTACT = "@moderatorshopa"
 DATABASE_URL = "postgresql://postgres.iauvsqospmlwsbqmuqxr:maxon2709_2012@aws-0-us-east-2.pooler.supabase.com:5432/postgres" # Ссылка из Supabase
 # ===============================================
