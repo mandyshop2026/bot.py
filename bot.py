@@ -87,9 +87,11 @@ def admin_cmd(message):
     if not is_admin(message.from_user.id): return
     bot.send_message(message.chat.id, "🛠 Админ-панель:", reply_markup=admin_menu())
 
-@bot.message_handler(func=lambda message: message.text in ["🗺 Доступные маршруты", "🚚 Мой маршрут", "📜 История", "📸 Отправить фотоотчет", "📊 Статистика", "🏆 Топ промоутеров"] and message.from_user.id not in admin_state)
+@bot.message_handler(func=lambda message: message.text in ["🗺 Доступные маршруты", "🚚 Мой маршрут", "📜 История", "📸 Отправить фотоотчет", "📊 Статистика", "🏆 Топ промоутеров"])
 def handle_menu(message):
     uid = message.from_user.id
+    if uid in admin_state:
+        del admin_state[uid]
 
     if message.text == "🗺 Доступные маршруты":
         cur.execute("SELECT id, name FROM routes WHERE status='available'")
