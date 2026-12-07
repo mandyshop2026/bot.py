@@ -10,7 +10,7 @@ from threading import Thread
 TOKEN = "9194810470:AAHaGQnOZu5wRrNgZxH5HFaOfvLwdBM1YeU"
 ADMIN_IDS = [8007044050, 8518719686] # Твой ID и ID менеджера
 # 👇 ССЫЛКА НА SUPABASE (не забудь вставить свой пароль)
-DATABASE_URL = "DATABASE_URL = "postgresql://postgres:maxon2709_2012@db.iauvsqospmlwsbqmuqxr.supabase.co:5432/postgres""
+DATABASE_URL = "postgresql://postgres:maxon2709_2012@db.iauvsqospmlwsbqmuqxr.supabase.co:5432/postgres"
 # ===============================================
 
 bot = telebot.TeleBot(TOKEN)
