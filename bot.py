@@ -176,8 +176,8 @@ def callback(call):
             except: pass
 
     elif data.startswith("report_"):
-        report_state[uid] = int(data.split("_")[1])
-        bot.send_message(uid, "📸 Отправь фото и **напиши число в подписи**.")
+    report_state[uid] = {'step': 'photo', 'route_id': int(data.split("_")[1])}
+    bot.send_message(uid, "📸 Отправь фото и **напиши число в подписи**.")
 
     elif data.startswith("complete_"):
         r_id = int(data.split("_")[1])
@@ -230,32 +230,63 @@ def callback(call):
         if not is_admin(uid): return
         admin_state[uid] = {"step": "del", "data": {}}
         bot.send_message(uid, "Введи ID маршрута для удаления:")
-
-# ================== ФОТО И АДМИН ВВОД ==================
-@bot.message_handler(func=lambda m: m.from_user.id in report_state, content_types=['photo'])
+# ================== ФОТО И ГЕОЛОКАЦИЯ ==================
+@bot.message_handler(func=lambda m: m.from_user.id in report_state and report_state[m.from_user.id]['step'] == 'photo', content_types=['photo'])
 def handle_photo(message):
     uid = message.from_user.id
-    r_id = report_state[uid]
-    if not message.caption or not message.caption.isdigit(): return bot.send_message(uid, "❌ Напиши число в подписи!")
+    if not message.caption or not message.caption.isdigit(): 
+        return bot.send_message(uid, "❌ Напиши число в подписи к фото!")
+    
     count = int(message.caption)
+    file_id = message.photo[-1].file_id
+    r_id = report_state[uid]['route_id']
+    
     cur.execute("UPDATE user_routes SET current_flyers = current_flyers + %s WHERE user_id=%s AND route_id=%s AND status='active'", (count, uid, r_id))
     conn.commit()
     cur.execute("SELECT r.target_flyers, ur.current_flyers FROM user_routes ur JOIN routes r ON ur.route_id = r.id WHERE ur.user_id = %s AND ur.route_id = %s", (uid, r_id))
     target, current = cur.fetchone()
-    bot.send_message(uid, f"✅ +{count} листовок. Прогресс: {current}/{target}")
-    del report_state[uid]
-    for admin_id in ADMIN_IDS:
-        try: bot.send_photo(admin_id, message.photo[-1].file_id, caption=f"📸 {message.from_user.first_name}: +{count} ({current}/{target})")
-        except: pass
+    
+    # Сохраняем данные и переключаем на ожидание геолокации
+    report_state[uid] = {
+        'step': 'location', 
+        'route_id': r_id, 
+        'count': count, 
+        'photo_id': file_id, 
+        'target': target, 
+        'current': current
+    }
+    bot.send_message(uid, f"✅ Фото принято (+{count}). Прогресс: {current}/{target}.\n\n📍 Теперь отправь свою геопозицию (скрепка 📎 -> Геопозиция).")
 
+@bot.message_handler(func=lambda m: m.from_user.id in report_state and report_state[m.from_user.id]['step'] == 'location', content_types=['location'])
+def handle_location(message):
+    uid = message.from_user.id
+    data = report_state[uid]
+    
+    lat = message.location.latitude
+    lon = message.location.longitude
+    
+    bot.send_message(uid, "🎉 Отлично! Отчет с геолокацией отправлен менеджеру.")
+    del report_state[uid]
+    
+    # Отправляем фото и карту ВСЕМ админам (и тебе, и менеджеру)
+    for admin_id in ADMIN_IDS:
+        try:
+            bot.send_photo(admin_id, data['photo_id'], caption=f"📸 Отчет от {message.from_user.first_name}: +{data['count']} ({data['current']}/{data['target']})")
+            bot.send_location(admin_id, lat, lon)
+        except Exception as e:
+            print(f"Ошибка отправки админу {admin_id}: {e}")
+
+# ================== АДМИН ВВОД ==================
 @bot.message_handler(func=lambda m: m.from_user.id in admin_state, content_types=["text", "photo"])
 def admin_step(message):
     uid = message.from_user.id
     state = admin_state[uid]
     step = state["step"]
+    
     if message.content_type == "text" and message.text.startswith("/"):
         del admin_state[uid]
         return bot.send_message(uid, "Отменено.")
+        
     if step == "name":
         state["data"]["name"] = message.text.strip()
         state["step"] = "desc"
@@ -269,9 +300,11 @@ def admin_step(message):
             state["data"]["target"] = int(message.text.strip())
             state["step"] = "img"
             bot.send_message(uid, "Шаг 4/4. Отправь картинку (фото):")
-        except: bot.send_message(uid, "❌ Нужно число!")
+        except: 
+            bot.send_message(uid, "❌ Нужно число!")
     elif step == "img":
-        if message.content_type != "photo": return bot.send_message(uid, "❌ Отправь ФОТО.")
+        if message.content_type != "photo": 
+            return bot.send_message(uid, "❌ Отправь ФОТО.")
         d = state["data"]
         cur.execute("INSERT INTO routes (name, description, image_id, target_flyers) VALUES (%s, %s, %s, %s)", (d["name"], d["desc"], message.photo[-1].file_id, d["target"]))
         conn.commit()
@@ -284,7 +317,8 @@ def admin_step(message):
             conn.commit()
             del admin_state[uid]
             bot.send_message(uid, f"Маршрут #{r_id} удален.")
-        except: bot.send_message(uid, "❌ ID должен быть числом.")
+        except: 
+            bot.send_message(uid, "❌ ID должен быть числом.")
 
 if __name__ == "__main__":
     keep_alive()
