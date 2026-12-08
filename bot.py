@@ -176,8 +176,9 @@ def callback(call):
             except: pass
 
     elif data.startswith("report_"):
-    report_state[uid] = {'step': 'photo', 'route_id': int(data.split("_")[1])}
-    bot.send_message(uid, "📸 Отправь фото и **напиши число в подписи**.")
+        r_id = int(data.split("_")[1])
+        report_state[uid] = {'step': 'photo_address', 'route_id': r_id, 'photos': []}
+        bot.send_message(uid, "📸 Шаг 1/3. Отправь фото адреса (вывеску магазина, дома или место раздачи).")
 
     elif data.startswith("complete_"):
         r_id = int(data.split("_")[1])
@@ -231,47 +232,62 @@ def callback(call):
         admin_state[uid] = {"step": "del", "data": {}}
         bot.send_message(uid, "Введи ID маршрута для удаления:")
 # ================== ФОТО И ГЕОЛОКАЦИЯ ==================
-@bot.message_handler(func=lambda m: m.from_user.id in report_state and report_state[m.from_user.id]['step'] == 'photo', content_types=['photo'])
-def handle_photo(message):
+@bot.message_handler(func=lambda m: m.from_user.id in report_state and report_state[m.from_user.id]['step'].startswith('photo_'), content_types=['photo'])
+def handle_photo_steps(message):
     uid = message.from_user.id
-    if not message.caption or not message.caption.isdigit(): 
-        return bot.send_message(uid, "❌ Напиши число в подписи к фото!")
-    
-    count = int(message.caption)
+    state = report_state[uid]
+    step = state['step']
     file_id = message.photo[-1].file_id
-    r_id = report_state[uid]['route_id']
     
-    cur.execute("UPDATE user_routes SET current_flyers = current_flyers + %s WHERE user_id=%s AND route_id=%s AND status='active'", (count, uid, r_id))
-    conn.commit()
-    cur.execute("SELECT r.target_flyers, ur.current_flyers FROM user_routes ur JOIN routes r ON ur.route_id = r.id WHERE ur.user_id = %s AND ur.route_id = %s", (uid, r_id))
-    target, current = cur.fetchone()
-    
-    # Сохраняем данные и переключаем на ожидание геолокации
-    report_state[uid] = {
-        'step': 'location', 
-        'route_id': r_id, 
-        'count': count, 
-        'photo_id': file_id, 
-        'target': target, 
-        'current': current
-    }
-    bot.send_message(uid, f"✅ Фото принято (+{count}). Прогресс: {current}/{target}.\n\n📍 Теперь отправь свою геопозицию (скрепка 📎 -> Геопозиция).")
+    if step == 'photo_address':
+        state['photos'].append(file_id)
+        state['step'] = 'photo_with'
+        bot.send_message(uid, "📸 Шаг 2/3. Отправь фото **С листовками** (коробка, пачка в руках).")
+        
+    elif step == 'photo_with':
+        state['photos'].append(file_id)
+        state['step'] = 'photo_without'
+        bot.send_message(uid, "📸 Шаг 3/3. Отправь фото **БЕЗ листовок** (пустая коробка).\n\n⚠️ В подписи к этому фото напиши число, сколько листовок ты раздал (только цифру)!")
+        
+    elif step == 'photo_without':
+        if not message.caption or not message.caption.isdigit():
+            return bot.send_message(uid, "❌ Ты забыл написать число в подписи! Отправь это фото заново, прикрепив к нему цифру.")
+            
+        count = int(message.caption)
+        state['photos'].append(file_id)
+        state['count'] = count
+        state['step'] = 'location'
+        
+        # Обновляем базу
+        r_id = state['route_id']
+        cur.execute("UPDATE user_routes SET current_flyers = current_flyers + %s WHERE user_id=%s AND route_id=%s AND status='active'", (count, uid, r_id))
+        conn.commit()
+        cur.execute("SELECT r.target_flyers, ur.current_flyers FROM user_routes ur JOIN routes r ON ur.route_id = r.id WHERE ur.user_id = %s AND ur.route_id = %s", (uid, r_id))
+        target, current = cur.fetchone()
+        state['target'], state['current'] = target, current
+        
+        bot.send_message(uid, f"✅ Все 3 фото приняты! (+{count} листовок). Прогресс: {current}/{target}.\n\n📍 Теперь отправь свою геопозицию (скрепка -> Геопозиция).")
 
 @bot.message_handler(func=lambda m: m.from_user.id in report_state and report_state[m.from_user.id]['step'] == 'location', content_types=['location'])
 def handle_location(message):
     uid = message.from_user.id
     data = report_state[uid]
-    
     lat = message.location.latitude
     lon = message.location.longitude
     
-    bot.send_message(uid, "🎉 Отлично! Отчет с геолокацией отправлен менеджеру.")
+    bot.send_message(uid, "🎉 Отчет с геолокацией отправлен менеджеру.")
     del report_state[uid]
     
-    # Отправляем фото и карту ВСЕМ админам (и тебе, и менеджеру)
+    # Отправляем альбом из 3 фото и карту ВСЕМ админам
+    media = [
+        types.InputMediaPhoto(data['photos'][0], caption=f"📸 Отчет от {message.from_user.first_name}\n+{data['count']} листовок ({data['current']}/{data['target']})"),
+        types.InputMediaPhoto(data['photos'][1], caption="С листовками"),
+        types.InputMediaPhoto(data['photos'][2], caption="Без листовок")
+    ]
+    
     for admin_id in ADMIN_IDS:
         try:
-            bot.send_photo(admin_id, data['photo_id'], caption=f"📸 Отчет от {message.from_user.first_name}: +{data['count']} ({data['current']}/{data['target']})")
+            bot.send_media_group(admin_id, media)
             bot.send_location(admin_id, lat, lon)
         except Exception as e:
             print(f"Ошибка отправки админу {admin_id}: {e}")
